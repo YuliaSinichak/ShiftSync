@@ -1,0 +1,86 @@
+{
+  "name": "ShiftSync — розсилка графіка й нагадувань",
+  "nodes": [
+    {
+      "id": "86c3527b-ba56-4dd0-a353-4ae28fb3c9d4",
+      "name": "Графік опубліковано",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shiftsync-publish",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "webhookId": "ed90ad24-bc35-4c96-b1f5-a4055c0d06eb"
+    },
+    {
+      "id": "2b297f1c-7773-4710-b360-db26051fa7d4",
+      "name": "Повідомлення кожному",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst body = $input.first().json.body || {};\nconst f = (iso, fmt) => DateTime.fromISO(iso).setLocale('uk').toFormat(fmt);\nconst period = f(body.from, 'd MMMM') + ' – ' + f(body.to, 'd MMMM');\nif (body.event === 'availability.reminder') {\n  return (body.recipients || []).map((p) => ({ json: {\n    chatId: String(p.telegram_chat_id),\n    reply: '⏰ Привіт, ' + esc(p.name) + '! Керівник складає графік на ' + period + ' (' + esc(body.workplace) + ').\\n\\n' +\n      'Вкажи, коли можеш працювати: натисни <b>Доступність</b> тут у боті або відкрий сайт → «Доступність».',\n  } }));\n}\nif (body.event !== 'schedule.published') return [];\nreturn (body.recipients || []).map((p) => {\n  const lines = (p.shifts || [])\n    .slice()\n    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))\n    .map((s) => '• <b>' + f(s.date, 'ccc, d MMM') + '</b> — ' + s.start + '–' + s.end + (s.position ? ' · ' + esc(s.position) : ''));\n  return { json: {\n    chatId: String(p.telegram_chat_id),\n    reply: '📅 <b>Новий графік</b> · ' + esc(body.workplace) + '\\n' + period + '\\n\\n' +\n      'Привіт, ' + esc(p.name) + '! Твої зміни:\\n\\n' + (lines.join('\\n') || 'цього тижня змін немає') +\n      '\\n\\nНатисни «Мій тиждень», щоб переглянути ще раз.',\n  } };\n});"
+      }
+    },
+    {
+      "id": "c14d0611-67ea-47b4-ae8e-b56221b1e868",
+      "name": "Надіслати в Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Графік опубліковано": {
+      "main": [
+        [
+          {
+            "node": "Повідомлення кожному",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Повідомлення кожному": {
+      "main": [
+        [
+          {
+            "node": "Надіслати в Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
+  },
+  "pinData": {}
+}

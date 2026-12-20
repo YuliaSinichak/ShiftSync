@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ShiftSync — графік змін для кавʼярні чи магазину
 
-## Getting Started
+Next.js 16 (App Router) + Supabase (Postgres, Auth, RLS) + Tailwind CSS 4. Дві ролі: **працівник** і **роботодавець**. Адаптовано під телефон і десктоп.
 
-First, run the development server:
+## Що вміє
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**Працівник**
+- Головна: наступна зміна з відліком часу, «мій тиждень» кольоровою смужкою, колеги на тій самій зміні.
+- Доступність на тиждень: «Ранок / День / Вечір / Увесь день / Не можу», свій час, позначка «дуже хочу», «як минулого тижня».
+- Графік тижня (фільтр «лише мої»), календар на місяць, експорт у Google/Apple-календар (`.ics`).
+- Запити: віддати зміну, взяти зміну колеги, попросити вихідні.
+- Сповіщення, профіль: власний колір, Telegram chat ID.
+
+**Роботодавець**
+- Огляд: покриття тижня у %, непокриті місця, хто сьогодні на зміні, запити на погодження, хто ще не вказав доступність (+ «Нагадати»).
+- Графік: додати зміни відразу на кілька днів, **«Скласти автоматично»** (алгоритм нижче), ручне редагування з підказками «може / не може / хоче», «Як минулого тижня», **«Опублікувати»** (сповіщення в застосунку + вебхук n8n для Telegram), CSV, друк.
+- Доступність команди матрицею, команда (код запрошення, посада, ліміт годин, видалення), налаштування закладу (мін. відпочинок між змінами).
+
+### Алгоритм складання (`src/lib/scheduler.ts`)
+Жадібне заповнення: спочатку найдефіцитніші зміни, на кожне місце — найменш завантажена людина, якій зміна підходить. Враховує: доступність (і «не можу»), вихідні, посаду, ліміт годин на тиждень, мінімальний відпочинок, накладки; віддає перевагу «дуже хочу». Опубліковані зміни не чіпає, але враховує їх у годинах і відпочинку. Для непокритих змін показує причини. Тести: `npm test`.
+
+## Запуск
+
+Docker не потрібен: база — хмарний Supabase. Покрокова інструкція (створення проєкту, міграція, ключі, запуск, деплой, типові проблеми) — у [SETUP.md](SETUP.md).
+
+Коротко: створити проєкт на supabase.com → виконати `supabase/migrations/*.sql` і `supabase/seed.sql` у SQL Editor → вимкнути Confirm email → заповнити `.env.local` за `.env.example` → `npm install && npm run dev`.
+
+### Демо-акаунти (після seed; усі люди вигадані)
+Пароль для всіх: `demo-password-2026`
+- роботодавець: `manager@shiftsync.test`
+- працівники: `marta@`, `oleh@`, `iryna@`, `danylo@`, `sofia@shiftsync.test`
+- код запрошення закладу: `C0FFEE26`
+
+Сценарій для відео: увійти як менеджер → «Графік» → наступний тиждень → «Скласти автоматично» → подивитися непокриті зміни → «Опублікувати» → увійти як працівник і побачити графік і сповіщення.
+
+## Інтеграція з n8n / Telegram
+
+Усі запити від n8n мають заголовок `x-shiftsync-secret: <INTEGRATION_SECRET>`.
+
+| Напрям | Ендпойнт | Що робить |
+|---|---|---|
+| ShiftSync → n8n | `POST N8N_PUBLISH_WEBHOOK_URL` | Після «Опублікувати»: `{ event: "schedule.published", workplace, from, to, recipients: [{ name, telegram_chat_id, shifts: [{date,start,end,position}] }] }`. Лише люди з підключеним Telegram. |
+| n8n → ShiftSync | `GET /api/integrations/shifts?date=YYYY-MM-DD` або `?from=…&to=…` (≤31 день), опційно `&telegram_chat_id=…` | Нагадування й команди бота: `{ from, to, count, reminders: [{ telegram_chat_id, name, workplace, date, start, end, position, note }] }`. |
+| n8n → ShiftSync | `POST /api/integrations/availability` | Бот приймає доступність: `{ telegram_chat_id, entries: [{ date, start, end, kind? }] }` (`kind`: `available` / `preferred` / `unavailable`). Замінює доступність на вказані дати. |
+
+Працівник вписує свій Telegram chat ID у профілі (бот показує його на `/start`). Готові workflow та покрокове налаштування: [n8n/README.md](n8n/README.md).
+
+## Структура
+
+```
+src/app/(auth)/        вхід, реєстрація (вибір ролі)
+src/app/onboarding/    створити заклад / приєднатися за кодом
+src/app/(app)/         dashboard, schedule, calendar, availability, requests, team, profile, notifications
+src/app/actions/       server actions (auth, schedule, availability, requests, workplace)
+src/app/api/           ics, export (CSV), integrations (n8n)
+src/lib/scheduler.ts   алгоритм + тести
+src/proxy.ts           оновлення сесії Supabase і захист маршрутів (у Next 16 замість middleware)
+supabase/migrations/   схема, RLS, RPC-функції
+supabase/seed.sql      демо-дані
+DESIGN.md              дизайн-система («кавова етикетка»)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Безпека та приватність (для перевірки командою)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- RLS на кожній таблиці: працівник бачить лише свій заклад, лише опубліковані зміни, лише свою доступність і запити. Роль і заклад змінюються тільки через функції (`create_workplace`, `join_workplace`, `remove_employee`), ліміт годин — тільки роботодавцем.
+- Обмін змінами і погодження — через `security definer` функції з перевірками.
+- `SUPABASE_SERVICE_ROLE_KEY` використовується лише в `/api/integrations/*` після перевірки секрету (порівняння за сталий час).
+- Збираємо мінімум персональних даних: імʼя, посада, години доступності, необовʼязково Telegram chat ID. Причина вихідних бачить лише керівник.
+- CSV-експорт захищено від formula injection.
+- Для демо використовуйте тільки вигаданих людей.

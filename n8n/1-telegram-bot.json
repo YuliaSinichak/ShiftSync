@@ -1,0 +1,309 @@
+{
+  "name": "ShiftSync — Telegram бот",
+  "nodes": [
+    {
+      "id": "44b1816b-d2ed-4ffa-bbc4-126f75687e4a",
+      "name": "Повідомлення в боті",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "webhookId": "495387c5-067f-4cdb-bf28-ab4cca5f6cb5"
+    },
+    {
+      "id": "a352c3b9-f131-4b01-8f8b-8c2542cc8fdc",
+      "name": "Розібрати повідомлення",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ⚙️ Адреса сайту ShiftSync, як її бачить n8n (локально — http://localhost:3000)\nconst BASE_URL = 'http://localhost:3000';\nconst TZ = 'Europe/Kyiv';\n\nconst DAYS = { 'пн': 0, 'вт': 1, 'ср': 2, 'чт': 3, 'пт': 4, 'сб': 5, 'нд': 6 };\nconst PRESETS = {\n  'ранок': ['08:00', '14:00'], 'день': ['12:00', '18:00'], 'вечір': ['16:00', '22:00'],\n  'весь день': ['07:00', '23:00'], 'увесь день': ['07:00', '23:00'],\n};\nconst HELP = [\n  '<b>ShiftSync</b> — твій графік змін у Telegram.',\n  '',\n  '• <b>Сьогодні</b> / <b>Завтра</b> — мої зміни',\n  '• <b>Мій тиждень</b> — найближчі 7 днів',\n  '• <b>Наступний тиждень</b> — опублікований графік',\n  '• <b>Доступність</b> — вказати, коли можу працювати',\n  '• <b>Мій код</b> — код для підключення на сайті',\n].join('\\n');\nconst AVAIL_HELP = [\n  'Надішли доступність на <b>наступний тиждень</b> одним повідомленням, кожен день з нового рядка:',\n  '',\n  '<code>доступність',\n  'пн 9-18',\n  'вт ранок',\n  'ср вечір *',\n  'чт не можу',\n  'пт 12:30-20</code>',\n  '',\n  'Варіанти: ранок (08–14), день (12–18), вечір (16–22), весь день (07–23), не можу або години «9-18». Зірочка * означає «дуже хочу цю зміну». Дні, яких немає в повідомленні, не змінюються.',\n].join('\\n');\n\nconst pad = (n) => String(n).padStart(2, '0');\nfunction hm(h, m) {\n  const H = Number(h), M = Number(m ?? 0);\n  if (H === 24 && M === 0) return '23:59';\n  if (H > 23 || M > 59) return null;\n  return pad(H) + ':' + pad(M);\n}\n\nfunction parseAvailability(text, monday) {\n  const entries = [];\n  const errors = [];\n  const lines = text.split(/\\n|;/).map((l) => l.trim().toLowerCase()).filter(Boolean);\n  for (const line of lines) {\n    const m = line.match(/^(пн|вт|ср|чт|пт|сб|нд)[.,:]?\\s+(.+)$/);\n    if (!m) { errors.push(line); continue; }\n    let rest = m[2].trim();\n    const preferred = /[*★⭐]$/.test(rest);\n    rest = rest.replace(/[*★⭐\\s]+$/, '').trim();\n    const date = monday.plus({ days: DAYS[m[1]] }).toISODate();\n    let start = null, end = null, kind = preferred ? 'preferred' : 'available';\n    if (/^(не можу|ні|-|х|x|вихідний)$/.test(rest)) {\n      start = '00:00'; end = '23:59'; kind = 'unavailable';\n    } else if (PRESETS[rest]) {\n      [start, end] = PRESETS[rest];\n    } else {\n      const t = rest.match(/^(\\d{1,2})(?:[:.](\\d{2}))?\\s*[-–—]\\s*(\\d{1,2})(?:[:.](\\d{2}))?$/);\n      if (t) { start = hm(t[1], t[2]); end = hm(t[3], t[4]); }\n    }\n    if (!start || !end || start >= end) { errors.push(line); continue; }\n    entries.push({ date, start, end, kind });\n  }\n  return { entries, errors };\n}\n\nconst out = [];\nfor (const item of $input.all()) {\n  const msg = item.json.message;\n  if (!msg || !msg.chat || msg.chat.id === undefined) continue;\n  const chatId = String(msg.chat.id);\n  const raw = String(msg.text ?? '').trim();\n  const t = raw.toLowerCase().replace(/@\\w+$/, '').trim();\n  const now = DateTime.now().setZone(TZ);\n  const base = { chatId, baseUrl: BASE_URL };\n  const reply = (text) => out.push({ json: { ...base, route: 0, reply: text } });\n  const shifts = (from, to, title) =>\n    out.push({ json: { ...base, route: 1, from: from.toISODate(), to: to.toISODate(), title } });\n\n  if (t.startsWith('/start') || t === 'мій код' || t === '/code') {\n    reply('Привіт! Твій код для ShiftSync: <code>' + chatId + '</code>\\n\\n' +\n      'На сайті відкрий <b>Профіль → Telegram</b>, встав цей код і збережи. ' +\n      'Після цього сюди приходитиме графік і нагадування про зміни.\\n\\n' + HELP);\n  } else if (t === 'сьогодні' || t === '/today') {\n    shifts(now, now, 'Сьогодні');\n  } else if (t === 'завтра' || t === '/tomorrow') {\n    const d = now.plus({ days: 1 });\n    shifts(d, d, 'Завтра');\n  } else if (t === 'мій тиждень' || t === '/week') {\n    shifts(now, now.plus({ days: 6 }), 'Найближчі 7 днів');\n  } else if (t === 'наступний тиждень' || t === '/next') {\n    const mon = now.startOf('week').plus({ weeks: 1 });\n    shifts(mon, mon.plus({ days: 6 }), 'Наступний тиждень');\n  } else if (/^\\/?(доступність|avail)/.test(t)) {\n    const body = raw.replace(/^\\s*\\/?(доступність|avail)(@\\w+)?[:]?/i, '');\n    if (!body.trim()) { reply(AVAIL_HELP); continue; }\n    const monday = now.startOf('week').plus({ weeks: 1 });\n    const { entries, errors } = parseAvailability(body, monday);\n    if (!entries.length) { reply('Не вдалося розібрати жоден рядок.\\n\\n' + AVAIL_HELP); continue; }\n    out.push({ json: { ...base, route: 2, entries, errors, week: monday.toISODate() } });\n  } else {\n    reply(HELP);\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "d7eca36d-deb7-4f14-9cb2-4b0bbe1dff8e",
+      "name": "Куди далі",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ $json.route }}"
+      }
+    },
+    {
+      "id": "70a7ff8a-5844-4ba5-8ce8-ce7d83717db4",
+      "name": "Мої зміни з сайту",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.baseUrl }}/api/integrations/shifts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "from",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "to",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "telegram_chat_id",
+              "value": "={{ $json.chatId }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "2e3db7a6-c6ed-45bc-bfef-30de2fd6e530",
+      "name": "Текст змін",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst ctx = $('Розібрати повідомлення').first().json;\nconst res = $input.first().json;\nlet reply;\nif (res.statusCode !== 200) {\n  reply = 'Сайт ShiftSync зараз не відповідає (код ' + res.statusCode + '). Спробуй трохи пізніше.';\n} else {\n  const list = (res.body && res.body.reminders) || [];\n  if (!list.length) {\n    reply = '<b>' + ctx.title + '</b>: змін немає.\\n\\n' +\n      'Якщо зміни мають бути, перевір, що код <code>' + ctx.chatId + '</code> вставлено в <b>Профіль → Telegram</b> на сайті, а графік опубліковано.';\n  } else {\n    const lines = list.map((r) => {\n      const d = DateTime.fromISO(r.date).setLocale('uk').toFormat('ccc, d MMMM');\n      return '• <b>' + d + '</b> — ' + r.start + '–' + r.end +\n        (r.position ? ' · ' + esc(r.position) : '') +\n        (r.note ? '\\n   <i>' + esc(r.note) + '</i>' : '');\n    });\n    reply = '<b>' + ctx.title + '</b> · ' + esc(list[0].workplace) + '\\n\\n' + lines.join('\\n');\n  }\n}\nreturn [{ json: { chatId: ctx.chatId, reply } }];"
+      }
+    },
+    {
+      "id": "e9f763f2-0749-47f1-b062-11249df3da5a",
+      "name": "Зберегти доступність",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        500
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.baseUrl }}/api/integrations/availability",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ telegram_chat_id: $json.chatId, entries: $json.entries }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "5740daa0-23fd-4763-9423-ec47362bc6d4",
+      "name": "Текст підтвердження",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        500
+      ],
+      "parameters": {
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst ctx = $('Розібрати повідомлення').first().json;\nconst res = $input.first().json;\nconst day = (iso, f) => DateTime.fromISO(iso).setLocale('uk').toFormat(f);\nlet reply;\nif (res.statusCode === 404) {\n  reply = 'Цей Telegram ще не підключено до ShiftSync.\\n' +\n    'Встав код <code>' + ctx.chatId + '</code> у <b>Профіль → Telegram</b> на сайті й надішли ще раз.';\n} else if (res.statusCode !== 200) {\n  reply = 'Не вдалося зберегти (код ' + res.statusCode + '). Спробуй трохи пізніше.';\n} else {\n  const lines = ctx.entries.map((e) =>\n    '• ' + day(e.date, 'ccc, d MMM') + ': ' +\n    (e.kind === 'unavailable' ? 'не можу' : e.start + '–' + e.end) +\n    (e.kind === 'preferred' ? ' ★' : ''));\n  reply = 'Збережено, ' + esc(res.body.name) + '! Доступність на тиждень з ' + day(ctx.week, 'd MMMM') + ':\\n\\n' + lines.join('\\n');\n  if (ctx.errors.length) {\n    reply += '\\n\\nЦі рядки не вдалося розібрати: ' + ctx.errors.map((e) => '<code>' + esc(e) + '</code>').join(', ');\n  }\n}\nreturn [{ json: { chatId: ctx.chatId, reply } }];"
+      }
+    },
+    {
+      "id": "43f798f2-38a1-4f21-80fa-490e0d895311",
+      "name": "Відповісти",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        300
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "replyMarkup": "replyKeyboard",
+        "replyKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Сьогодні"
+                  },
+                  {
+                    "text": "Завтра"
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Мій тиждень"
+                  },
+                  {
+                    "text": "Наступний тиждень"
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Доступність"
+                  },
+                  {
+                    "text": "Мій код"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "replyKeyboardOptions": {
+          "resize_keyboard": true
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Повідомлення в боті": {
+      "main": [
+        [
+          {
+            "node": "Розібрати повідомлення",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Розібрати повідомлення": {
+      "main": [
+        [
+          {
+            "node": "Куди далі",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Куди далі": {
+      "main": [
+        [
+          {
+            "node": "Відповісти",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Мої зміни з сайту",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Зберегти доступність",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Мої зміни з сайту": {
+      "main": [
+        [
+          {
+            "node": "Текст змін",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Текст змін": {
+      "main": [
+        [
+          {
+            "node": "Відповісти",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Зберегти доступність": {
+      "main": [
+        [
+          {
+            "node": "Текст підтвердження",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Текст підтвердження": {
+      "main": [
+        [
+          {
+            "node": "Відповісти",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
+  },
+  "pinData": {}
+}

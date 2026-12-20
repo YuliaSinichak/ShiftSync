@@ -1,26 +1,118 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ShiftSync — coffee-label world: Riso spot inks on white label stock. */
+@theme {
+  --font-sans: var(--font-golos), ui-sans-serif, system-ui, sans-serif;
+
+  --color-ground: #f4f6f8;
+  --color-stock: #ffffff;
+  --color-ink: #16213a;
+  --color-ink-soft: #4a5670;
+  --color-line: #d4dae2;
+  --color-blue: #0078bf;
+  --color-blue-deep: #005b92;
+  --color-blue-wash: #e6f2fa;
+  --color-pink: #ff48b0;
+  --color-pink-deep: #c4177f;
+  --color-pink-wash: #ffe6f4;
+  --color-yellow: #ffe800;
+  --color-yellow-wash: #fff9c2;
+  --color-green: #00a95c;
+  --color-green-deep: #00703d;
+  --color-green-wash: #e0f6ea;
+  --color-red: #f15060;
+  --color-red-deep: #b3202f;
+  --color-red-wash: #feeaec;
+
+  --radius-label: 14px;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background: var(--color-pink);
+    color: #fff;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-pink);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  input,
+  select,
+  textarea {
+    caret-color: var(--color-pink);
+  }
+  a {
+    text-underline-offset: 3px;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Label card: white stock, ink border, ruled header. */
+@utility label-card {
+  background: var(--color-stock);
+  border: 2px solid var(--color-ink);
+  border-radius: var(--radius-label);
+}
+
+@utility label-head {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* The signature move: inks overprint where people share a shift. */
+@utility ink {
+  mix-blend-mode: multiply;
+}
+
+@keyframes stamp-in {
+  from {
+    opacity: 0;
+    transform: rotate(-4deg) scale(1.35);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(-4deg) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility animate-stamp {
+  animation: stamp-in 420ms var(--ease-out-expo) both;
+}
+
+@utility animate-rise {
+  animation: rise 240ms var(--ease-out-expo) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }

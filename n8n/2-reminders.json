@@ -1,0 +1,150 @@
+{
+  "name": "ShiftSync — нагадування про завтрашні зміни",
+  "nodes": [
+    {
+      "id": "c6b2174c-536f-4f19-bb13-97602feeef37",
+      "name": "Щодня о 20:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 20
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1224efec-13c1-4561-bea5-f42ec7eded12",
+      "name": "Дата завтра",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ⚙️ Адреса сайту ShiftSync, як її бачить n8n (локально — http://localhost:3000)\nconst BASE_URL = 'http://localhost:3000';\nconst TZ = 'Europe/Kyiv';\nreturn [{ json: { baseUrl: BASE_URL, date: DateTime.now().setZone(TZ).plus({ days: 1 }).toISODate() } }];"
+      }
+    },
+    {
+      "id": "0c3d2187-8f55-4c1b-a96e-918413ce7733",
+      "name": "Зміни на завтра",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.baseUrl }}/api/integrations/shifts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "date",
+              "value": "={{ $json.date }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "26e3ffae-5172-4d7d-82fd-b76835ba08ce",
+      "name": "Повідомлення кожному",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst res = $input.first().json;\nconst byChat = new Map();\nfor (const r of res.reminders || []) {\n  const list = byChat.get(r.telegram_chat_id) || [];\n  list.push(r);\n  byChat.set(r.telegram_chat_id, list);\n}\nreturn [...byChat].map(([chatId, list]) => {\n  const d = DateTime.fromISO(list[0].date).setLocale('uk').toFormat('cccc, d MMMM');\n  const lines = list.map((r) => '• <b>' + r.start + '–' + r.end + '</b>' +\n    (r.position ? ' · ' + esc(r.position) : '') + ' · ' + esc(r.workplace) +\n    (r.note ? '\\n   <i>' + esc(r.note) + '</i>' : ''));\n  return { json: { chatId, reply: 'Привіт, ' + esc(list[0].name) + '! Нагадую про завтра (' + d + '):\\n\\n' + lines.join('\\n') + '\\n\\nГарної зміни ☕' } };\n});"
+      }
+    },
+    {
+      "id": "05ba6763-7c61-46f1-99ad-b9f74a2c9547",
+      "name": "Надіслати в Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Щодня о 20:00": {
+      "main": [
+        [
+          {
+            "node": "Дата завтра",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Дата завтра": {
+      "main": [
+        [
+          {
+            "node": "Зміни на завтра",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Зміни на завтра": {
+      "main": [
+        [
+          {
+            "node": "Повідомлення кожному",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Повідомлення кожному": {
+      "main": [
+        [
+          {
+            "node": "Надіслати в Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
+  },
+  "pinData": {}
+}
